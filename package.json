@@ -1,7 +1,7 @@
 {
   "name": "host-hub",
   "productName": "Host Hub",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "مرکز فرماندهی ایجنت‌ها: رئیس، معاون‌ها و کارگرها",
   "type": "module",
   "main": "boot.js",

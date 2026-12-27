@@ -41,6 +41,7 @@ function save() {
 const flush = () => { try { fs.writeFileSync(DB_FILE, JSON.stringify(db)); } catch {} };
 process.on('SIGINT', () => { flush(); process.exit(0); }); process.on('SIGTERM', () => { flush(); process.exit(0); }); process.on('exit', flush);
 db.allowed_commands ??= 'ffmpeg,ffprobe';
+const VERSION = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 save();
 
 const now = () => Date.now();
@@ -310,6 +311,7 @@ function buildServer(me) {
       const stale = agentsArr().filter(a => a.role !== 'boss' && ['stale', 'offline'].includes(status(a)));
       const counts = {}; agentsArr().filter(a => a.role !== 'boss').forEach(a => { const st = status(a); counts[st] = (counts[st] || 0) + 1; });
       return text({
+        app: { version: VERSION, update: globalThis.hubUpdater?.state().status || null },
         kill_switch: db.killed, engine: (({ ready, waiting_until, last_error }) => ({ ready, waiting_until: waiting_until ? new Date(waiting_until).toISOString() : null, last_error }))(engine.status()), handoff: me.handoff || '(none)', last_resume: since ? new Date(since).toISOString() : null,
         agents: counts, stale_agents: stale.map(a => ({ name: label(a), status: status(a) })),
         pending_questions: pending.map(fmt), new_reports_and_alerts: fresh.map(fmt),
