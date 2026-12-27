@@ -2,6 +2,7 @@
 import express from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
@@ -165,6 +166,39 @@ function runCommand(cmd, cwd, ms) {
     child.on('exit', code => setTimeout(() => finish(code), 1500));
     child.on('error', e => { clearTimeout(timer); resolveP('spawn error: ' + e.message); });
   });
+}
+
+// ---------------- instant file search / open (no model involved) ----------------
+const SKIP = new Set(['windows', '$recycle.bin', 'system volume information', 'node_modules', 'appdata', '.git', 'programdata', 'recovery']);
+const RUNNABLE = /\.(exe|com|scr|pif|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|msi|msp|reg|lnk|url|cpl|jar)$/i;
+const inside = (dir, p) => { const r = path.relative(dir, p); return !r || (!r.startsWith('..') && !path.isAbsolute(r)); };
+const drives = () => process.platform === 'win32' ? 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(l => l + ':\\').filter(d => fs.existsSync(d)) : [process.env.SEARCH_ROOT || os.homedir()];
+async function findFiles(query, drive) {
+  const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) throw new Error('اسم فایل رو بنویس');
+  const letter = String(drive || '').trim().match(/^[a-z]/i)?.[0];
+  const queue = letter && process.platform === 'win32' ? [letter.toUpperCase() + ':\\'] : drives();
+  const hits = [], end = Date.now() + 25000;
+  let i = 0;
+  for (; i < queue.length && hits.length < 50 && Date.now() < end; i++) {
+    let entries; try { entries = await fs.promises.readdir(queue[i], { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      const full = path.join(queue[i], e.name), low = e.name.toLowerCase();
+      if (inside(DATA_DIR, full)) continue;
+      if (words.every(w => low.includes(w)) && hits.length < 50) hits.push({ path: full, folder: e.isDirectory() });
+      if (e.isDirectory() && !SKIP.has(low)) queue.push(full);
+    }
+  }
+  return { results: hits, complete: i >= queue.length };
+}
+async function openPath(p, reveal = false) {
+  const full = path.resolve(String(p || ''));
+  if (inside(DATA_DIR, full)) throw new Error('این پوشه رمزهای برنامه‌ست');
+  if (!fs.existsSync(full)) throw new Error('پیدا نشد: ' + full);
+  if (!reveal && RUNNABLE.test(full.replace(/[. ]+$/, ''))) throw new Error('برنامه و اسکریپت رو اجرا نمی‌کنم؛ خودت از پوشه‌ش بازش کن');
+  if (!globalThis.hubOpen) throw new Error('فقط داخل برنامه‌ی ویندوز');
+  const err = await globalThis.hubOpen(full, reveal); if (err) throw new Error(err);
+  return 'باز شد: ' + full;
 }
 
 // ---------------- MCP tools ----------------
@@ -335,6 +369,10 @@ function buildServer(me) {
     });
   }
 
+  if (me.role === 'boss' || me.capabilities.includes('terminal')) {
+    tool('find_files', 'Fast search of file and folder names on the owner\'s drives. All words must appear in the name. drive is a letter like "D" (optional).', { query: z.string().min(1), drive: z.string().optional() }, async ({ query, drive }) => text(await findFiles(query, drive)));
+    tool('open_file', 'Open a file or folder on the owner\'s screen with its default app. Programs and scripts are refused. reveal=true only shows it in Explorer.', { path: z.string().min(1), reveal: z.boolean().optional() }, async ({ path: p, reveal }) => text(await openPath(p, reveal)));
+  }
   if (me.capabilities.includes('terminal')) {
     tool('run_command', 'Run a shell command on the host (fresh shell each call; pass cwd relative to the workspace).', { command: z.string().min(1), cwd: z.string().optional(), timeout_sec: z.number().int().min(1).max(600).optional() },
       async ({ command, cwd, timeout_sec }) => { checkCommand(command); return text(await runCommand(command, safePath(cwd || '.'), (timeout_sec || 60) * 1000)); });
@@ -416,6 +454,9 @@ dash.get('/api/state', (_q, r) => {
     messages: db.messages.slice(-120).reverse().map(m => ({ id: m.id, from: nm(m.from), to: nm(m.to), type: m.type, body: m.body.slice(0, 400), answered: m.answered, ts: m.ts }))
   });
 });
+dash.get('/api/find', async (q, r) => { try { r.json(await findFiles(q.query.q, q.query.drive)); } catch (e) { r.json({ error: e.message }); } });
+dash.post('/api/open', async (q, r) => { try { r.json({ ok: await openPath(q.body?.path, q.body?.reveal) }); } catch (e) { r.json({ error: e.message }); } });
+dash.post('/api/run', async (q, r) => { try { const c = String(q.body?.command || '').trim(); if (!c) return r.json({ output: '' }); checkDanger(c); audit('من', 'run_command', { command: c }); r.json({ output: await runCommand(c, WORKSPACE, 120000) }); } catch (e) { r.json({ error: e.message }); } });
 dash.post('/api/update', async (_q, r) => r.json(globalThis.hubUpdater ? await globalThis.hubUpdater.check() : { status: 'فقط داخل برنامه‌ی ویندوز' }));
 dash.get('/api/trace', (q, r) => r.json({ items: trace.filter(x => x.n > (Number(q.query.after) || 0)), last: traceSeq }));
 dash.post('/api/settings', (q, r) => {
@@ -465,7 +506,7 @@ dash.post('/api/agents', (q, r) => {
   try { const a = addAgent(q.body || {}); r.json({ id: a.id, name: a.name, category: a.category }); }
   catch (e) { r.status(400).json({ error: e.message }); }
 });
-dash.post('/api/agents/:id/terminal', (q, r) => { const a = db.agents[q.params.id]; if (!a || a.role === 'boss') return r.status(404).end(); a.capabilities = q.body?.on ? ['terminal'] : []; audit(label(a), 'دسترسی ترمینال', { body: q.body?.on ? 'روشن' : 'خاموش' }); save(); r.json({ ok: true }); });
+dash.post('/api/agents/:id/terminal', (q, r) => { const a = db.agents[q.params.id]; if (!a) return r.status(404).end(); a.capabilities = q.body?.on ? ['terminal'] : []; audit(label(a), 'دسترسی ترمینال', { body: q.body?.on ? 'روشن' : 'خاموش' }); save(); r.json({ ok: true }); });
 dash.delete('/api/agents/:id', (q, r) => { if (q.params.id === 'boss') return r.status(400).end(); delete db.agents[q.params.id]; save(); r.json({ ok: true }); });
 dash.get('/api/agents/:id/config', (q, r) => {
   const a = db.agents[q.params.id]; if (!a) return r.status(404).end();

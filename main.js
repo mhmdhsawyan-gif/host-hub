@@ -46,6 +46,7 @@ app.whenReady().then(async () => {
   dashPort = await freePort(Number(process.env.DASH_PORT || 3001));
   process.env.DASH_PORT = String(dashPort);
   process.env.DASH_KEY = dashKey;
+  globalThis.hubOpen = (p, reveal) => (reveal ? (shell.showItemInFolder(p), '') : shell.openPath(p));
   try { await import('./server.js'); }
   catch (e) { dialog.showErrorBox('Host Hub', 'سرور اجرا نشد:\n' + e.message); app.exit(1); return; }
   // wait until the dashboard answers

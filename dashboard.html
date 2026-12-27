@@ -126,6 +126,7 @@ textarea{width:100%;background:var(--panel2);border:1px solid var(--line);border
     <button class="nav" data-v="engine"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7Z"/></svg>موتور رایگان</button>
     <button class="nav" data-v="live"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>فعالیت زنده</button>
     <button class="nav" data-v="brain"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>مغز ربات</button>
+    <button class="nav" data-v="quick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 6-5-6-5M12 19h8"/></svg>دستور سریع</button>
     <button class="nav" data-v="conn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>اتصال و تنظیمات</button>
     <div class="sp"></div>
     <div class="pill" id="tun-pill"></div>
@@ -177,6 +178,19 @@ textarea{width:100%;background:var(--panel2);border:1px solid var(--line);border
         <div class="row" style="margin-bottom:12px"><select id="b-agent" style="width:220px"><option value="">همه‌ی ایجنت‌ها</option></select><button class="btn" id="b-pause">مکث</button><span class="muted">قدیمی‌ترین بالا، جدیدترین پایین</span></div>
         <div id="b-list"></div>
         <div class="muted" style="font-size:12.5px;margin-top:10px">برای ایجنت‌های خودکار: فکر (خلاصه‌ای که خود مدل می‌فرسته)، دستورها و نتیجه‌ها. برای ایجنت‌های بیرونی مثل ChatGPT فقط کارهایی که روی سیستمت می‌کنن دیده می‌شه، فکرشون نه. با بستن برنامه این لیست پاک می‌شه.</div>
+      </section>
+
+      <section class="view" id="v-quick">
+        <div class="panel" style="margin-bottom:16px"><div class="form">
+          <b>پیدا کردن و باز کردن فایل</b>
+          <div class="two"><input id="q-name" dir="auto" placeholder="قسمتی از اسم فایل، بعد Enter"><input id="q-drive" class="ltr" placeholder="درایو (خالی = همه)"></div>
+          <div id="q-res" style="display:grid;gap:6px"></div>
+        </div></div>
+        <div class="panel"><div class="form">
+          <b>ترمینال (توی پوشه‌ی کاری)</b>
+          <input id="q-cmd" class="ltr" placeholder="ipconfig">
+          <pre id="q-out" hidden></pre>
+        </div></div>
       </section>
 
       <section class="view" id="v-conn">
@@ -237,7 +251,7 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const stFa={online:'آنلاین',stale:'کند',offline:'آفلاین',pending:'منتظر اتصال',killed:'متوقف',restarting:'در حال شروع مجدد',standby:'آماده‌باش',waiting:'منتظر سهمیه'};
 const typeIc={order:'📋',question:'❓',answer:'💬',report:'📄',alert:'⚠️'};
-const titles={overview:'نمای کلی',org:'ساختار سازمانی',tasks:'کارها',msgs:'پیام‌ها',conn:'اتصال و تنظیمات',engine:'موتور رایگان',live:'فعالیت زنده',brain:'مغز ربات'};
+const titles={overview:'نمای کلی',org:'ساختار سازمانی',tasks:'کارها',msgs:'پیام‌ها',conn:'اتصال و تنظیمات',engine:'موتور رایگان',live:'فعالیت زنده',brain:'مغز ربات',quick:'دستور سریع'};
 const catFa={video:'ویدیو',thumbnail:'تامنیل',image:'عکس و طراحی',upload:'آپلود',writing:'متن و عنوان',email:'ایمیل',research:'تحقیق',system:'سیستم',other:'متفرقه'};
 const catName=c=>catFa[c]||c;
 const kinds={start:['▶️','#4263eb'],think:['🧠','#8e4ec6'],say:['💬','#12a594'],call:['⚙️','#f79009'],result:['✅','#12b76a'],error:['⚠️','#f04438']};
@@ -288,7 +302,7 @@ function card(a){
    ${a.job?`<div class="meta" dir="auto">${esc(a.job)}</div>`:''}
    ${a.current_task?`<div class="task">در حال انجام: ${esc(a.current_task)}</div>`:''}
    ${boss?'':`<div class="meta">زیر نظر: ${esc(a.parent_name||'—')} · کارهای باز: ${a.open_tasks}</div>`}
-   <div class="act"><button class="btn sm" onclick="cfg('${a.id}')">🔑 کد دسترسی</button>${boss?'':`<button class="btn sm" onclick="term('${a.id}',${!a.capabilities.includes('terminal')})">💻 ترمینال: ${a.capabilities.includes('terminal')?'روشن':'خاموش'}</button>`}${boss?'':`<button class="btn sm" onclick="kl('${a.id}',${!a.killed})">${a.killed?'آزاد کردن':'توقف'}</button><button class="btn sm" onclick="del('${a.id}')">حذف</button>`}</div>
+   <div class="act"><button class="btn sm" onclick="cfg('${a.id}')">🔑 کد دسترسی</button><button class="btn sm" onclick="term('${a.id}',${!a.capabilities.includes('terminal')})">💻 ترمینال: ${a.capabilities.includes('terminal')?'روشن':'خاموش'}</button>${boss?'':`<button class="btn sm" onclick="kl('${a.id}',${!a.killed})">${a.killed?'آزاد کردن':'توقف'}</button><button class="btn sm" onclick="del('${a.id}')">حذف</button>`}</div>
   </div></div>`;
 }
 function render(){
@@ -365,6 +379,14 @@ $('#e-test').onclick=async()=>{
   $('#e-result').innerHTML=results.map(x=>`<div style="color:${x.ok?'var(--ok)':'var(--bad)'}">${esc(x.label)}: <span dir="auto">${esc(x.detail)}</span></div>`).join('')||'اول کلید رو وارد و ذخیره کن.';
 };
 $('#t-filter').onchange=renderTasks;
+let qHits=[];
+const qFind=async()=>{const q=$('#q-name').value.trim();if(!q)return;$('#q-res').textContent='در حال گشتن...';
+  const r=await api('/api/find?q='+encodeURIComponent(q)+'&drive='+encodeURIComponent($('#q-drive').value));
+  if(r.error){$('#q-res').textContent=r.error;return}
+  qHits=r.results;$('#q-res').innerHTML=(qHits.map((h,i)=>`<div class="row"><button class="btn sm" onclick="qOpen(${i})">باز کن</button><button class="btn sm" onclick="qOpen(${i},true)">پوشه</button><span class="ltr" style="overflow-wrap:anywhere">${h.folder?'📁':'📄'} ${esc(h.path)}</span></div>`).join('')||'<div class="muted">چیزی پیدا نشد.</div>')+(r.complete?'':'<div class="muted">همه‌جا گشته نشد؛ درایو یا اسم دقیق‌تر بده.</div>')};
+window.qOpen=async(i,reveal)=>{const r=await api('/api/open','POST',{path:qHits[i].path,reveal});toast(r.error||r.ok)};
+$('#q-name').onkeydown=$('#q-drive').onkeydown=e=>{if(e.key==='Enter')qFind()};
+$('#q-cmd').onkeydown=async e=>{if(e.key!=='Enter')return;const o=$('#q-out');o.hidden=false;o.textContent='در حال اجرا...';const r=await api('/api/run','POST',{command:$('#q-cmd').value});o.textContent=r.error||r.output};
 $('#u-check').onclick=async()=>{toast('در حال بررسی...');await api('/api/update','POST',{});load()};
 $('#kill').onclick=async()=>{if(S.killed||confirm('همه‌ی ایجنت‌ها متوقف شوند؟')){await api('/api/kill','POST',{on:!S.killed});load()}};
 window.term=async(id,on)=>{if(on&&!confirm('این ایجنت می‌تونه روی سیستمت دستور اجرا کنه. روشن بشه؟'))return;await api('/api/agents/'+id+'/terminal','POST',{on});load()};
