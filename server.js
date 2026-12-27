@@ -221,6 +221,18 @@ async function installApp(id) {
   return code === '0' ? `Installed ${id} successfully.` : `winget finished with exit code ${code} for ${id}. The window on the owner's screen shows why.`;
 }
 
+// ---------------- send a file to the owner when away: a random link that expires (boss only) ----------------
+const SHARE_RE = /^share "([^"]+)"$/;
+const shares = new Map();
+function shareFile(p) {
+  const full = fs.realpathSync(path.resolve(p));
+  if (inside(fs.realpathSync(DATA_DIR), full)) throw new Error('این پوشه رمزهای برنامه‌ست');
+  if (!fs.statSync(full).isFile()) throw new Error('فقط فایل؛ پوشه رو اول zip کن');
+  if (!db.public_url) throw new Error('تونل روشن نیست');
+  const id = rnd(); shares.set(id, { full, until: Date.now() + 3600000 });
+  return `${db.public_url}/dl/${id}\nFile: ${path.basename(full)} (${Math.round(fs.statSync(full).size / 1024)} KB). The link works for 1 hour. Give it only to the owner.`;
+}
+
 // ---------------- MCP tools ----------------
 const text = t => ({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t, null, 1) }] });
 const fail = e => ({ isError: true, content: [{ type: 'text', text: 'Error: ' + (e?.message || e) }] });
@@ -394,8 +406,8 @@ function buildServer(me) {
     tool('open_file', 'Open a file or folder on the owner\'s screen with its default app. Programs and scripts are refused. reveal=true only shows it in Explorer.', { path: z.string().min(1), reveal: z.boolean().optional() }, async ({ path: p, reveal }) => text(await openPath(p, reveal)));
   }
   if (me.capabilities.includes('terminal')) {
-    tool('run_command', 'Run a shell command on the host (fresh shell each call; pass cwd relative to the workspace).' + (me.role === 'boss' ? ' Installing is allowed for you only as: winget install -e --id <PackageId> (only when the owner asked for it).' : ''), { command: z.string().min(1), cwd: z.string().optional(), timeout_sec: z.number().int().min(1).max(600).optional() },
-      async ({ command, cwd, timeout_sec }) => { const install = me.role === 'boss' && command.trim().match(INSTALL_RE); if (install) return text(await installApp(install[1])); checkCommand(command); return text(await runCommand(command, safePath(cwd || '.'), (timeout_sec || 60) * 1000)); });
+    tool('run_command', 'Run a shell command on the host (fresh shell each call; pass cwd relative to the workspace).' + (me.role === 'boss' ? ' Installing is allowed for you only as: winget install -e --id <PackageId> (only when the owner asked for it). To send the owner a file, use: share "<full path>" which returns a download link.' : ''), { command: z.string().min(1), cwd: z.string().optional(), timeout_sec: z.number().int().min(1).max(600).optional() },
+      async ({ command, cwd, timeout_sec }) => { const install = me.role === 'boss' && command.trim().match(INSTALL_RE); if (install) return text(await installApp(install[1])); const share = me.role === 'boss' && command.trim().match(SHARE_RE); if (share) return text(shareFile(share[1])); checkCommand(command); return text(await runCommand(command, safePath(cwd || '.'), (timeout_sec || 60) * 1000)); });
     tool('list_dir', 'List a workspace directory.', { path: z.string().optional() }, async ({ path: p }) => text(fs.readdirSync(safePath(p || '.'), { withFileTypes: true }).map(d => d.isDirectory() ? d.name + '/' : d.name).join('\n') || '(empty)'));
     tool('read_file', 'Read a text file from the workspace.', { path: z.string(), max_chars: z.number().int().min(100).max(100000).optional() }, async ({ path: p, max_chars }) => { const d = fs.readFileSync(safePath(p), 'utf8'); const l = max_chars || 30000; return text(d.slice(0, l) + (d.length > l ? '\n...[truncated]' : '')); });
     tool('write_file', 'Write a text file in the workspace.', { path: z.string(), content: z.string(), append: z.boolean().optional() }, async ({ path: p, content, append }) => { const f = safePath(p); fs.mkdirSync(path.dirname(f), { recursive: true }); append ? fs.appendFileSync(f, content) : fs.writeFileSync(f, content); return text('written'); });
@@ -439,6 +451,7 @@ globalThis.hubBusy = () => !!engine?.busy();
 const mcp = express();
 mcp.use(express.json({ limit: '2mb' }));
 mcp.get('/health', (_q, r) => r.json({ ok: true }));
+mcp.get('/dl/:id', (q, r) => { const s = shares.get(q.params.id); if (!s || s.until < Date.now()) return r.status(404).end(); audit('من', 'دانلود فایل', { path: s.full }); r.download(s.full, path.basename(s.full), { dotfiles: 'allow' }); });
 mcp.post('/mcp/:token', async (req, res) => {
   const me = byToken(req.params.token);
   if (!me) return res.status(404).end();
