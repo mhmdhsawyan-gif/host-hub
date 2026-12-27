@@ -157,8 +157,12 @@ function runCommand(cmd, cwd, ms) {
     let out = '', timedOut = false;
     const add = d => { if (out.length < MAX_OUT * 2) out += d.toString(); };
     child.stdout.on('data', add); child.stderr.on('data', add);
-    const timer = setTimeout(() => { timedOut = true; try { process.platform === 'win32' ? child.kill() : process.kill(-child.pid, 'SIGKILL'); } catch {} }, ms);
-    child.on('close', code => { clearTimeout(timer); resolveP(`exit code: ${timedOut ? 'TIMEOUT (killed)' : code}\n${out.length > MAX_OUT ? out.slice(0, MAX_OUT / 2) + '\n...[truncated]...\n' + out.slice(-MAX_OUT / 2) : out}`); });
+    const timer = setTimeout(() => { timedOut = true; try { process.platform === 'win32' ? child.kill() : process.kill(-child.pid, 'SIGKILL'); } catch {} setTimeout(() => finish(null), 1500); }, ms);
+    // A program the command opened (a browser, an editor) keeps the output pipes open: do not wait for it to be closed.
+    let done = false;
+    const finish = code => { if (done) return; done = true; clearTimeout(timer); child.stdout.destroy(); child.stderr.destroy(); child.unref(); resolveP(`exit code: ${timedOut ? 'TIMEOUT (killed)' : code}\n${out.length > MAX_OUT ? out.slice(0, MAX_OUT / 2) + '\n...[truncated]...\n' + out.slice(-MAX_OUT / 2) : out}`); };
+    child.on('close', finish);
+    child.on('exit', code => setTimeout(() => finish(code), 1500));
     child.on('error', e => { clearTimeout(timer); resolveP('spawn error: ' + e.message); });
   });
 }
