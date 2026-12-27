@@ -150,7 +150,7 @@ function checkCommand(cmd) {
 }
 function runCommand(cmd, cwd, ms) {
   return new Promise(resolveP => {
-    const keep = ['PATH', 'Path', 'PATHEXT', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'LANG'];
+    const keep = ['PATH', 'Path', 'PATHEXT', 'SystemRoot', 'ComSpec', 'TEMP', 'TMP', 'HOME', 'USERPROFILE', 'LANG', 'APPDATA', 'LOCALAPPDATA', 'ProgramFiles', 'ProgramData'];
     const env = Object.fromEntries(keep.filter(k => process.env[k]).map(k => [k, process.env[k]]));
     env.NoDefaultCurrentDirectoryInExePath = '1'; // Windows: do not run programs dropped into the workspace
     const child = spawn(cmd, { cwd, shell: true, env, windowsHide: true, detached: process.platform !== 'win32' });
@@ -461,6 +461,7 @@ dash.post('/api/agents', (q, r) => {
   try { const a = addAgent(q.body || {}); r.json({ id: a.id, name: a.name, category: a.category }); }
   catch (e) { r.status(400).json({ error: e.message }); }
 });
+dash.post('/api/agents/:id/terminal', (q, r) => { const a = db.agents[q.params.id]; if (!a || a.role === 'boss') return r.status(404).end(); a.capabilities = q.body?.on ? ['terminal'] : []; audit(label(a), 'دسترسی ترمینال', { body: q.body?.on ? 'روشن' : 'خاموش' }); save(); r.json({ ok: true }); });
 dash.delete('/api/agents/:id', (q, r) => { if (q.params.id === 'boss') return r.status(400).end(); delete db.agents[q.params.id]; save(); r.json({ ok: true }); });
 dash.get('/api/agents/:id/config', (q, r) => {
   const a = db.agents[q.params.id]; if (!a) return r.status(404).end();

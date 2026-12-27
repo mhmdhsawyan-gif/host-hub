@@ -288,7 +288,7 @@ function card(a){
    ${a.job?`<div class="meta" dir="auto">${esc(a.job)}</div>`:''}
    ${a.current_task?`<div class="task">در حال انجام: ${esc(a.current_task)}</div>`:''}
    ${boss?'':`<div class="meta">زیر نظر: ${esc(a.parent_name||'—')} · کارهای باز: ${a.open_tasks}</div>`}
-   <div class="act"><button class="btn sm" onclick="cfg('${a.id}')">🔑 کد دسترسی</button>${boss?'':`<button class="btn sm" onclick="kl('${a.id}',${!a.killed})">${a.killed?'آزاد کردن':'توقف'}</button><button class="btn sm" onclick="del('${a.id}')">حذف</button>`}</div>
+   <div class="act"><button class="btn sm" onclick="cfg('${a.id}')">🔑 کد دسترسی</button>${boss?'':`<button class="btn sm" onclick="term('${a.id}',${!a.capabilities.includes('terminal')})">💻 ترمینال: ${a.capabilities.includes('terminal')?'روشن':'خاموش'}</button>`}${boss?'':`<button class="btn sm" onclick="kl('${a.id}',${!a.killed})">${a.killed?'آزاد کردن':'توقف'}</button><button class="btn sm" onclick="del('${a.id}')">حذف</button>`}</div>
   </div></div>`;
 }
 function render(){
@@ -367,6 +367,7 @@ $('#e-test').onclick=async()=>{
 $('#t-filter').onchange=renderTasks;
 $('#u-check').onclick=async()=>{toast('در حال بررسی...');await api('/api/update','POST',{});load()};
 $('#kill').onclick=async()=>{if(S.killed||confirm('همه‌ی ایجنت‌ها متوقف شوند؟')){await api('/api/kill','POST',{on:!S.killed});load()}};
+window.term=async(id,on)=>{if(on&&!confirm('این ایجنت می‌تونه روی سیستمت دستور اجرا کنه. روشن بشه؟'))return;await api('/api/agents/'+id+'/terminal','POST',{on});load()};
 window.kl=async(id,on)=>{await api('/api/kill','POST',{on,agent:id});load()};
 window.del=async id=>{if(confirm('این ایجنت حذف شود؟ توکنش از کار می‌افتد.')){await api('/api/agents/'+id,'DELETE');load()}};
 $('#tunnel').onchange=async e=>{await api('/api/settings','POST',{public_url:e.target.value});lastConn='';load()};
