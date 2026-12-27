@@ -1,0 +1,66 @@
+{
+  "name": "host-hub",
+  "productName": "Host Hub",
+  "version": "0.8.0",
+  "description": "مرکز فرماندهی ایجنت‌ها: رئیس، معاون‌ها و کارگرها",
+  "type": "module",
+  "main": "boot.js",
+  "private": true,
+  "author": "Owner",
+  "scripts": {
+    "start": "node server.js",
+    "app": "electron .",
+    "dist": "electron-builder"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "express": "^4.19.2",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "app.hosthub.desktop",
+    "productName": "Host Hub",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "server.js",
+      "engine.js",
+      "dashboard.html",
+      "ui/**",
+      "package.json",
+      "boot.js",
+      "updater.js"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.developer-tools"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Development"
+    }
+  }
+}
