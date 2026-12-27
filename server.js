@@ -201,6 +201,26 @@ async function openPath(p, reveal = false) {
   return 'باز شد: ' + full;
 }
 
+// ---------------- software install: allowed by the owner for the boss only ----------------
+// Only this exact form, only from Microsoft's winget repository, always in a window the owner can watch.
+const INSTALL_RE = /^winget install (?:-e )?--id ([A-Za-z0-9][A-Za-z0-9.+_-]{1,100})$/;
+async function installApp(id) {
+  if (process.platform !== 'win32') throw new Error('Installing works only on Windows');
+  const dir = path.join(os.tmpdir(), 'hosthub-install', id), script = path.join(dir, 'install.cmd'), result = path.join(dir, 'result.txt'), lock = path.join(dir, 'running');
+  const fresh = f => fs.existsSync(f) && Date.now() - fs.statSync(f).mtimeMs < 3600000;
+  if (!fresh(lock)) {
+    fs.mkdirSync(dir, { recursive: true }); fs.rmSync(result, { force: true }); fs.writeFileSync(lock, '');
+    fs.writeFileSync(script, ['@echo off', 'title Host Hub - ' + id, 'echo Host Hub is installing ' + id, 'echo.',
+      `winget install -e --id ${id} --source winget --accept-package-agreements --accept-source-agreements`,
+      '>"%~dp0result.txt" echo %errorlevel%', 'del "%~dp0running"', 'echo.', 'echo Finished. You can close this window.', 'pause', 'exit', ''].join('\r\n'));
+    spawn(`start "Host Hub" "${script}"`, { shell: true, detached: true, stdio: 'ignore' }).unref();
+  }
+  for (let i = 0; i < 45 && !fs.existsSync(result); i++) await sleep(1000);
+  if (!fs.existsSync(result)) return 'Install is still running in the window on the owner\'s screen (they may need to press Yes on a Windows prompt). Send the same command again to check.';
+  const code = fs.readFileSync(result, 'utf8').trim(); fs.rmSync(lock, { force: true });
+  return code === '0' ? `Installed ${id} successfully.` : `winget finished with exit code ${code} for ${id}. The window on the owner's screen shows why.`;
+}
+
 // ---------------- MCP tools ----------------
 const text = t => ({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t, null, 1) }] });
 const fail = e => ({ isError: true, content: [{ type: 'text', text: 'Error: ' + (e?.message || e) }] });
@@ -374,8 +394,8 @@ function buildServer(me) {
     tool('open_file', 'Open a file or folder on the owner\'s screen with its default app. Programs and scripts are refused. reveal=true only shows it in Explorer.', { path: z.string().min(1), reveal: z.boolean().optional() }, async ({ path: p, reveal }) => text(await openPath(p, reveal)));
   }
   if (me.capabilities.includes('terminal')) {
-    tool('run_command', 'Run a shell command on the host (fresh shell each call; pass cwd relative to the workspace).', { command: z.string().min(1), cwd: z.string().optional(), timeout_sec: z.number().int().min(1).max(600).optional() },
-      async ({ command, cwd, timeout_sec }) => { checkCommand(command); return text(await runCommand(command, safePath(cwd || '.'), (timeout_sec || 60) * 1000)); });
+    tool('run_command', 'Run a shell command on the host (fresh shell each call; pass cwd relative to the workspace).' + (me.role === 'boss' ? ' Installing is allowed for you only as: winget install -e --id <PackageId> (only when the owner asked for it).' : ''), { command: z.string().min(1), cwd: z.string().optional(), timeout_sec: z.number().int().min(1).max(600).optional() },
+      async ({ command, cwd, timeout_sec }) => { const install = me.role === 'boss' && command.trim().match(INSTALL_RE); if (install) return text(await installApp(install[1])); checkCommand(command); return text(await runCommand(command, safePath(cwd || '.'), (timeout_sec || 60) * 1000)); });
     tool('list_dir', 'List a workspace directory.', { path: z.string().optional() }, async ({ path: p }) => text(fs.readdirSync(safePath(p || '.'), { withFileTypes: true }).map(d => d.isDirectory() ? d.name + '/' : d.name).join('\n') || '(empty)'));
     tool('read_file', 'Read a text file from the workspace.', { path: z.string(), max_chars: z.number().int().min(100).max(100000).optional() }, async ({ path: p, max_chars }) => { const d = fs.readFileSync(safePath(p), 'utf8'); const l = max_chars || 30000; return text(d.slice(0, l) + (d.length > l ? '\n...[truncated]' : '')); });
     tool('write_file', 'Write a text file in the workspace.', { path: z.string(), content: z.string(), append: z.boolean().optional() }, async ({ path: p, content, append }) => { const f = safePath(p); fs.mkdirSync(path.dirname(f), { recursive: true }); append ? fs.appendFileSync(f, content) : fs.writeFileSync(f, content); return text('written'); });
