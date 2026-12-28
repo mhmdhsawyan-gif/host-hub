@@ -1,5 +1,5 @@
 // Host Hub desktop shell: runs the hub server in-process and shows the dashboard in a native window.
-import { app, BrowserWindow, Tray, Menu, nativeImage, shell, dialog } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeImage, shell, dialog, Notification } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import net from 'net';
@@ -46,6 +46,7 @@ app.whenReady().then(async () => {
   dashPort = await freePort(Number(process.env.DASH_PORT || 3001));
   process.env.DASH_PORT = String(dashPort);
   process.env.DASH_KEY = dashKey;
+  globalThis.hubNotify = (title, body) => { if (!Notification.isSupported()) return; const n = new Notification({ title, body: String(body).slice(0, 200) }); n.on('click', () => createWindow()); n.show(); };
   globalThis.hubOpen = (p, reveal) => (reveal ? (shell.showItemInFolder(p), '') : shell.openPath(p));
   try { await import('./server.js'); }
   catch (e) { dialog.showErrorBox('Host Hub', 'سرور اجرا نشد:\n' + e.message); app.exit(1); return; }

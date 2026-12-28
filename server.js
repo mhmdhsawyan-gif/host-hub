@@ -233,6 +233,24 @@ function shareFile(p) {
   return `${db.public_url}/dl/${id}\nFile: ${path.basename(full)} (${Math.round(fs.statSync(full).size / 1024)} KB). The link works for 1 hour. Give it only to the owner.`;
 }
 
+// ---------------- owner approval: agents other than the boss need a click before a command runs ----------------
+db.confirm ??= true;
+const approvals = new Map();   // id -> { id, agent, who, command, cwd, state, ts }
+async function approve(me, command, cwd) {
+  if (!db.confirm || me.role === 'boss') return;
+  for (const [k, v] of approvals) if (Date.now() - v.ts > 1800000) approvals.delete(k);
+  let a = [...approvals.values()].find(v => v.agent === me.id && v.command === command && v.cwd === cwd);
+  if (!a) {
+    a = { id: rnd().slice(0, 12), agent: me.id, who: label(me), command, cwd, state: 'wait', ts: Date.now() };
+    approvals.set(a.id, a);
+    globalThis.hubNotify?.(a.who + ' اجازه می‌خواد', command);
+  }
+  for (let i = 0; i < 50 && a.state === 'wait'; i++) await sleep(1000);
+  if (a.state === 'wait') throw new Error('Waiting for the owner to approve this command in the app. Send the exact same command again later. Do not change it.');
+  approvals.delete(a.id);                 // one approval, one run
+  if (a.state !== 'yes') throw new Error('The owner refused this command. Do not retry it or work around it; report it.');
+}
+
 // ---------------- MCP tools ----------------
 const text = t => ({ content: [{ type: 'text', text: typeof t === 'string' ? t : JSON.stringify(t, null, 1) }] });
 const fail = e => ({ isError: true, content: [{ type: 'text', text: 'Error: ' + (e?.message || e) }] });
@@ -407,7 +425,7 @@ function buildServer(me) {
   }
   if (me.capabilities.includes('terminal')) {
     tool('run_command', 'Run a shell command on the host (fresh shell each call; pass cwd relative to the workspace).' + (me.role === 'boss' ? ' Installing is allowed for you only as: winget install -e --id <PackageId> (only when the owner asked for it). To send the owner a file, use: share "<full path>" which returns a download link.' : ''), { command: z.string().min(1), cwd: z.string().optional(), timeout_sec: z.number().int().min(1).max(600).optional() },
-      async ({ command, cwd, timeout_sec }) => { const install = me.role === 'boss' && command.trim().match(INSTALL_RE); if (install) return text(await installApp(install[1])); const share = me.role === 'boss' && command.trim().match(SHARE_RE); if (share) return text(shareFile(share[1])); checkCommand(command); return text(await runCommand(command, safePath(cwd || '.'), (timeout_sec || 60) * 1000)); });
+      async ({ command, cwd, timeout_sec }) => { const install = me.role === 'boss' && command.trim().match(INSTALL_RE); if (install) return text(await installApp(install[1])); const share = me.role === 'boss' && command.trim().match(SHARE_RE); if (share) return text(shareFile(share[1])); checkCommand(command); await approve(me, command, safePath(cwd || '.')); return text(await runCommand(command, safePath(cwd || '.'), (timeout_sec || 60) * 1000)); });
     tool('list_dir', 'List a workspace directory.', { path: z.string().optional() }, async ({ path: p }) => text(fs.readdirSync(safePath(p || '.'), { withFileTypes: true }).map(d => d.isDirectory() ? d.name + '/' : d.name).join('\n') || '(empty)'));
     tool('read_file', 'Read a text file from the workspace.', { path: z.string(), max_chars: z.number().int().min(100).max(100000).optional() }, async ({ path: p, max_chars }) => { const d = fs.readFileSync(safePath(p), 'utf8'); const l = max_chars || 30000; return text(d.slice(0, l) + (d.length > l ? '\n...[truncated]' : '')); });
     tool('write_file', 'Write a text file in the workspace.', { path: z.string(), content: z.string(), append: z.boolean().optional() }, async ({ path: p, content, append }) => { const f = safePath(p); fs.mkdirSync(path.dirname(f), { recursive: true }); append ? fs.appendFileSync(f, content) : fs.writeFileSync(f, content); return text('written'); });
@@ -482,7 +500,7 @@ dash.get('/api/state', (_q, r) => {
   const ags = agentsArr().map(a => ({ id: a.id, name: a.name, job: a.job || '', category: a.category, color: a.role === 'boss' ? '#111827' : catColor(a.category), role: a.role, parent: a.parent, parent_name: db.agents[a.parent] ? label(db.agents[a.parent]) : null, platform: a.platform, capabilities: a.capabilities, auto: !!a.auto, status: status(a), last_seen: a.last_seen, first_seen: a.first_seen, open_tasks: openTasks(a), current_task: (Object.values(db.tasks).find(t => t.assignee === a.id && t.status === 'in_progress') || {}).title || null, killed: a.killed }));
   const nm = id => (db.agents[id] ? label(db.agents[id]) : id);
   r.json({
-    update: globalThis.hubUpdater?.state() || null, killed: db.killed, ngrok_domain: db.ngrok_domain || '', has_ngrok_token: !!db.ngrok_token, activity: feed, engine: engine.status(), allowed_commands: db.allowed_commands, public_url: db.public_url, categories: db.categories, agents: ags, mcp_port: PORT, workspace: WORKSPACE, data_dir: DATA_DIR, tunnel: { running: tunnel.running, error: tunnel.error },
+    update: globalThis.hubUpdater?.state() || null, killed: db.killed, ngrok_domain: db.ngrok_domain || '', has_ngrok_token: !!db.ngrok_token, activity: feed, engine: engine.status(), allowed_commands: db.allowed_commands, confirm: db.confirm, approvals: [...approvals.values()].filter(a => a.state === 'wait'), public_url: db.public_url, categories: db.categories, agents: ags, mcp_port: PORT, workspace: WORKSPACE, data_dir: DATA_DIR, tunnel: { running: tunnel.running, error: tunnel.error },
     tasks: Object.values(db.tasks).sort((a, b) => b.updated - a.updated).slice(0, 200).map(t => ({ id: t.id, title: t.title, assignee: nm(t.assignee), by: nm(t.created_by), status: t.status, depends_on: t.depends_on, updated: t.updated })),
     messages: db.messages.slice(-120).reverse().map(m => ({ id: m.id, from: nm(m.from), to: nm(m.to), type: m.type, body: m.body.slice(0, 400), answered: m.answered, ts: m.ts }))
   });
@@ -540,6 +558,9 @@ dash.post('/api/agents', (q, r) => {
   catch (e) { r.status(400).json({ error: e.message }); }
 });
 dash.post('/api/agents/:id/terminal', (q, r) => { const a = db.agents[q.params.id]; if (!a) return r.status(404).end(); a.capabilities = q.body?.on ? ['terminal'] : []; audit(label(a), 'دسترسی ترمینال', { body: q.body?.on ? 'روشن' : 'خاموش' }); save(); r.json({ ok: true }); });
+dash.post('/api/approve', (q, r) => { const a = approvals.get(q.body?.id); if (a) { a.state = q.body.yes ? 'yes' : 'no'; audit('من', q.body.yes ? 'اجازه داد' : 'رد کرد', { command: a.command }); } r.json({ ok: !!a }); });
+dash.post('/api/confirm', (q, r) => { db.confirm = !!q.body?.on; save(); r.json({ ok: true }); });
+dash.post('/api/agents/:id/rotate', (q, r) => { const a = db.agents[q.params.id]; if (!a) return r.status(404).end(); a.token = rnd(); audit('من', 'عوض کردن کد دسترسی', { body: label(a) }); save(); r.json({ ok: true }); });
 dash.delete('/api/agents/:id', (q, r) => { if (q.params.id === 'boss') return r.status(400).end(); delete db.agents[q.params.id]; save(); r.json({ ok: true }); });
 dash.get('/api/agents/:id/config', (q, r) => {
   const a = db.agents[q.params.id]; if (!a) return r.status(404).end();

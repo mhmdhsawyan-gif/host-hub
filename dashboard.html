@@ -138,7 +138,9 @@ textarea{width:100%;background:var(--panel2);border:1px solid var(--line);border
     <div class="top"><h1 id="title">نمای کلی</h1><span class="sp"></span><button class="btn primary" id="add">+ ایجنت جدید</button></div>
     <div class="content">
 
+      <div id="asks"></div>
       <section class="view on" id="v-overview">
+        <div class="row" style="margin-bottom:12px"><label class="row"><input type="checkbox" id="confirm-on" style="width:auto"> قبل از دستور ایجنت‌ها (غیر از رئیس) از من اجازه بگیر</label></div>
         <div class="stats" id="stats"></div>
         <div id="groups"></div>
         <div class="sec"><h2>فعالیت اخیر</h2></div>
@@ -302,11 +304,12 @@ function card(a){
    ${a.job?`<div class="meta" dir="auto">${esc(a.job)}</div>`:''}
    ${a.current_task?`<div class="task">در حال انجام: ${esc(a.current_task)}</div>`:''}
    ${boss?'':`<div class="meta">زیر نظر: ${esc(a.parent_name||'—')} · کارهای باز: ${a.open_tasks}</div>`}
-   <div class="act"><button class="btn sm" onclick="cfg('${a.id}')">🔑 کد دسترسی</button><button class="btn sm" onclick="term('${a.id}',${!a.capabilities.includes('terminal')})">💻 ترمینال: ${a.capabilities.includes('terminal')?'روشن':'خاموش'}</button>${boss?'':`<button class="btn sm" onclick="kl('${a.id}',${!a.killed})">${a.killed?'آزاد کردن':'توقف'}</button><button class="btn sm" onclick="del('${a.id}')">حذف</button>`}</div>
+   <div class="act"><button class="btn sm" onclick="cfg('${a.id}')">🔑 کد دسترسی</button><button class="btn sm" onclick="rot('${a.id}')">🔄 کد جدید</button><button class="btn sm" onclick="term('${a.id}',${!a.capabilities.includes('terminal')})">💻 ترمینال: ${a.capabilities.includes('terminal')?'روشن':'خاموش'}</button>${boss?'':`<button class="btn sm" onclick="kl('${a.id}',${!a.killed})">${a.killed?'آزاد کردن':'توقف'}</button><button class="btn sm" onclick="del('${a.id}')">حذف</button>`}</div>
   </div></div>`;
 }
 function render(){
   if(!S)return;
+  renderAsks();
   $('#banner').innerHTML=S.killed?'<div class="banner">کلید توقف اضطراری فعال است؛ همه‌ی ایجنت‌ها متوقف شده‌اند</div>':'';
   $('#kill').textContent=S.killed?'ادامه‌ی کار':'توقف اضطراری';$('#kill').className='kill'+(S.killed?' resume':'');
   $('#tun-pill').innerHTML=`<span class="st ${S.public_url?'online':'offline'}"><i></i>${S.public_url?'تونل فعال':'تونل تنظیم نشده'}</span>`;
@@ -390,6 +393,12 @@ $('#q-cmd').onkeydown=async e=>{if(e.key!=='Enter')return;const o=$('#q-out');o.
 $('#u-check').onclick=async()=>{toast('در حال بررسی...');await api('/api/update','POST',{});load()};
 $('#kill').onclick=async()=>{if(S.killed||confirm('همه‌ی ایجنت‌ها متوقف شوند؟')){await api('/api/kill','POST',{on:!S.killed});load()}};
 window.term=async(id,on)=>{if(on&&!confirm('این ایجنت می‌تونه روی سیستمت دستور اجرا کنه. روشن بشه؟'))return;await api('/api/agents/'+id+'/terminal','POST',{on});load()};
+window.rot=async id=>{const b=id==='boss';if(!confirm(b?'کد رئیس عوض بشه؟ کد قبلی از کار می‌افته و باید آدرس جدید رو توی Claude وارد کنی.':'کد قبلی از کار می‌افته و باید کد جدید رو دوباره وارد کنی. ادامه؟'))return;await api('/api/agents/'+id+'/rotate','POST',{});toast('کد عوض شد');cfg(id)};
+window.ask=async(id,yes)=>{await api('/api/approve','POST',{id,yes});load()};
+let askKey='';
+function renderAsks(){const c=$('#confirm-on');c.checked=S.confirm;c.onchange=async()=>{await api('/api/confirm','POST',{on:c.checked});load()};
+  const k=S.approvals.map(a=>a.id).join();if(k===askKey)return;askKey=k;
+  $('#asks').innerHTML=S.approvals.map(a=>`<div class="panel" style="margin-bottom:10px;border:2px solid #f79009"><div class="form"><b>${esc(a.who)} می‌خواد این دستور رو اجرا کنه:</b><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(a.command)}</pre><div class="muted ltr">${esc(a.cwd)}</div><div class="row"><button class="btn primary" onclick="ask('${a.id}',true)">اجازه (یک بار)</button><button class="btn" onclick="ask('${a.id}',false)">رد</button></div></div></div>`).join('')}
 window.kl=async(id,on)=>{await api('/api/kill','POST',{on,agent:id});load()};
 window.del=async id=>{if(confirm('این ایجنت حذف شود؟ توکنش از کار می‌افتد.')){await api('/api/agents/'+id,'DELETE');load()}};
 $('#tunnel').onchange=async e=>{await api('/api/settings','POST',{public_url:e.target.value});lastConn='';load()};
