@@ -211,6 +211,12 @@ textarea{width:100%;background:var(--panel2);border:1px solid var(--line);border
           <div id="boss-cfg"></div>
         </div></div>
         <div class="panel" style="margin-bottom:16px"><div class="form">
+          <div class="row"><b>امنیت</b><span class="badge" id="enc-state"></span></div>
+          <div class="muted">پوشه‌های خصوصی (هر خط یکی، مسیر کامل). ابزارهای برنامه این‌ها رو پیدا، باز یا ارسال نمی‌کنن.</div>
+          <textarea id="priv" rows="3" class="ltr" placeholder="D:\Private"></textarea>
+          <div class="row"><button class="btn" id="priv-save">ذخیره</button></div>
+        </div></div>
+        <div class="panel" style="margin-bottom:16px"><div class="form">
           <div class="row"><b>آپدیت خودکار</b><span class="badge" id="u-ver"></span></div>
           <div class="muted" id="u-state"></div>
           <div class="row"><button class="btn" id="u-check">بررسی آپدیت</button></div>
@@ -357,6 +363,8 @@ function renderConn(){
   if(document.activeElement!==$('#tunnel'))$('#tunnel').value=S.public_url||'';
   if(document.activeElement!==$('#ng-domain')&&S.ngrok_domain)$('#ng-domain').value=S.ngrok_domain;
   if(S.has_ngrok_token)$('#ng-token').placeholder='ذخیره شده';
+  $('#enc-state').textContent=S.encrypted?'کدها و کلیدها رمزنگاری شدن':'رمزنگاری غیرفعال';
+  if(document.activeElement!==$('#priv'))$('#priv').value=S.private_dirs.join('\n');
   $('#u-ver').textContent=S.update?'نسخه '+S.update.version:'';$('#u-state').textContent=S.update?.status||'';
   const key=S.public_url+'|'+S.agents.length;
   if(key!==lastConn){lastConn=key;api('/api/agents/boss/config').then(c=>{window._boss=c.url;$('#boss-cfg').innerHTML=`<pre>${esc(window._boss)}</pre><button class="btn sm" onclick="navigator.clipboard.writeText(window._boss);toast('کپی شد')">کپی آدرس</button>`})}
@@ -382,6 +390,7 @@ $('#e-test').onclick=async()=>{
   $('#e-result').innerHTML=results.map(x=>`<div style="color:${x.ok?'var(--ok)':'var(--bad)'}">${esc(x.label)}: <span dir="auto">${esc(x.detail)}</span></div>`).join('')||'اول کلید رو وارد و ذخیره کن.';
 };
 $('#t-filter').onchange=renderTasks;
+$('#priv-save').onclick=async()=>{const r=await api('/api/private','POST',{text:$('#priv').value});toast(r.count+' پوشه ذخیره شد');load()};
 let qHits=[];
 const qFind=async()=>{const q=$('#q-name').value.trim();if(!q)return;$('#q-res').textContent='در حال گشتن...';
   const r=await api('/api/find?q='+encodeURIComponent(q)+'&drive='+encodeURIComponent($('#q-drive').value));

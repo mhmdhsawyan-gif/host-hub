@@ -10,6 +10,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { RULES, startEngine } from './engine.js';
+import { toDisk, fromDisk } from './vault.js';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);            // MCP port: this is the one you tunnel
@@ -26,7 +27,7 @@ const DB_FILE = path.join(DATA_DIR, 'state.json');
 const PALETTE = ['#e5484d', '#3e63dd', '#30a46c', '#8e4ec6', '#f5a623', '#12a594', '#d6409f', '#6b7280'];
 const rnd = () => crypto.randomBytes(24).toString('hex');
 let db;
-try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch { db = null; }
+try { db = fromDisk(fs.readFileSync(DB_FILE, 'utf8')); } catch { db = null; }
 if (!db) db = {
   killed: false, public_url: process.env.PUBLIC_URL || '', last_boss_resume: 0,
   counters: { task: 0, msg: 0, agent: 0, cat: {} },
@@ -37,9 +38,9 @@ if (!db.agents.boss) db.agents.boss = { id: 'boss', token: rnd(), name: 'boss', 
 let saveT = null;
 function save() {
   clearTimeout(saveT);
-  saveT = setTimeout(() => { const tmp = DB_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(db)); fs.renameSync(tmp, DB_FILE); }, 150);
+  saveT = setTimeout(() => { const tmp = DB_FILE + '.tmp'; fs.writeFileSync(tmp, toDisk(db)); fs.renameSync(tmp, DB_FILE); }, 150);
 }
-const flush = () => { try { fs.writeFileSync(DB_FILE, JSON.stringify(db)); } catch {} };
+const flush = () => { try { fs.writeFileSync(DB_FILE, toDisk(db)); } catch {} };
 process.on('SIGINT', () => { flush(); process.exit(0); }); process.on('SIGTERM', () => { flush(); process.exit(0); }); process.on('exit', flush);
 db.allowed_commands ??= 'ffmpeg,ffprobe';
 const VERSION = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
@@ -127,6 +128,7 @@ function waitsOn(from, target) { return from === target || (db.tasks[from]?.depe
 function safePath(p = '.') {
   const full = path.resolve(WORKSPACE, p);
   if (full !== WORKSPACE && !full.startsWith(WORKSPACE + path.sep)) throw new Error('Path is outside the workspace');
+  if (isPrivate(full)) throw new Error('This folder is private');
   return full;
 }
 // Refused even when every command is allowed (*). A safety net against mistakes, not a sandbox.
@@ -134,6 +136,8 @@ const DANGER = 'del|erase|rd|rmdir|rm|ri|remove-item|clear-content|format|format
 const DANGER_RE = new RegExp(`(^|[\\s;&|({"'\\\\/])(${DANGER})(\\.exe)?($|[\\s;&|)}"'])`, 'i');
 function checkDanger(cmd) {
   const bare = cmd.replace(/[\^`]/g, '');
+  const flat = s => s.toLowerCase().replace(/\\/g, '/').replace(/\/+$/, '');
+  if ((db.private_dirs || []).some(d => flat(bare).includes(flat(d)))) throw new Error('Blocked: this command names a private folder of the owner.');
   const hit = bare.match(DANGER_RE);
   if (hit) throw new Error(`Blocked: "${hit[2]}" can delete, change the system or send data out. Ask the owner to do it.`);
   if (/-e(nc|ncodedcommand)?\s|frombase64|downloadstring|\.delete\(|providers\.json|state\.json|audit\.log/i.test(bare)) throw new Error('Blocked: hidden command or access to hub secrets.');
@@ -172,6 +176,9 @@ function runCommand(cmd, cwd, ms) {
 const SKIP = new Set(['windows', '$recycle.bin', 'system volume information', 'node_modules', 'appdata', '.git', 'programdata', 'recovery']);
 const RUNNABLE = /\.(exe|com|scr|pif|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|hta|msi|msp|reg|lnk|url|cpl|jar)$/i;
 const inside = (dir, p) => { const r = path.relative(dir, p); return !r || (!r.startsWith('..') && !path.isAbsolute(r)); };
+// Folders the owner marked private, plus the hub's own data folder. The file tools never touch them.
+const real = p => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+const isPrivate = p => [DATA_DIR, ...(db.private_dirs || [])].some(d => inside(real(d), real(p)));
 const drives = () => process.platform === 'win32' ? 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(l => l + ':\\').filter(d => fs.existsSync(d)) : [process.env.SEARCH_ROOT || os.homedir()];
 async function findFiles(query, drive) {
   const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
@@ -184,7 +191,7 @@ async function findFiles(query, drive) {
     let entries; try { entries = await fs.promises.readdir(queue[i], { withFileTypes: true }); } catch { continue; }
     for (const e of entries) {
       const full = path.join(queue[i], e.name), low = e.name.toLowerCase();
-      if (inside(DATA_DIR, full)) continue;
+      if (isPrivate(full)) continue;
       if (words.every(w => low.includes(w)) && hits.length < 50) hits.push({ path: full, folder: e.isDirectory() });
       if (e.isDirectory() && !SKIP.has(low)) queue.push(full);
     }
@@ -193,7 +200,7 @@ async function findFiles(query, drive) {
 }
 async function openPath(p, reveal = false) {
   const full = path.resolve(String(p || ''));
-  if (inside(DATA_DIR, full)) throw new Error('این پوشه رمزهای برنامه‌ست');
+  if (isPrivate(full)) throw new Error('این پوشه خصوصیه');
   if (!fs.existsSync(full)) throw new Error('پیدا نشد: ' + full);
   if (!reveal && RUNNABLE.test(full.replace(/[. ]+$/, ''))) throw new Error('برنامه و اسکریپت رو اجرا نمی‌کنم؛ خودت از پوشه‌ش بازش کن');
   if (!globalThis.hubOpen) throw new Error('فقط داخل برنامه‌ی ویندوز');
@@ -226,7 +233,7 @@ const SHARE_RE = /^share "([^"]+)"$/;
 const shares = new Map();
 function shareFile(p) {
   const full = fs.realpathSync(path.resolve(p));
-  if (inside(fs.realpathSync(DATA_DIR), full)) throw new Error('این پوشه رمزهای برنامه‌ست');
+  if (isPrivate(full)) throw new Error('این پوشه خصوصیه');
   if (!fs.statSync(full).isFile()) throw new Error('فقط فایل؛ پوشه رو اول zip کن');
   if (!db.public_url) throw new Error('تونل روشن نیست');
   const id = rnd(); shares.set(id, { full, until: Date.now() + 3600000 });
@@ -500,7 +507,7 @@ dash.get('/api/state', (_q, r) => {
   const ags = agentsArr().map(a => ({ id: a.id, name: a.name, job: a.job || '', category: a.category, color: a.role === 'boss' ? '#111827' : catColor(a.category), role: a.role, parent: a.parent, parent_name: db.agents[a.parent] ? label(db.agents[a.parent]) : null, platform: a.platform, capabilities: a.capabilities, auto: !!a.auto, status: status(a), last_seen: a.last_seen, first_seen: a.first_seen, open_tasks: openTasks(a), current_task: (Object.values(db.tasks).find(t => t.assignee === a.id && t.status === 'in_progress') || {}).title || null, killed: a.killed }));
   const nm = id => (db.agents[id] ? label(db.agents[id]) : id);
   r.json({
-    update: globalThis.hubUpdater?.state() || null, killed: db.killed, ngrok_domain: db.ngrok_domain || '', has_ngrok_token: !!db.ngrok_token, activity: feed, engine: engine.status(), allowed_commands: db.allowed_commands, confirm: db.confirm, approvals: [...approvals.values()].filter(a => a.state === 'wait'), public_url: db.public_url, categories: db.categories, agents: ags, mcp_port: PORT, workspace: WORKSPACE, data_dir: DATA_DIR, tunnel: { running: tunnel.running, error: tunnel.error },
+    update: globalThis.hubUpdater?.state() || null, killed: db.killed, ngrok_domain: db.ngrok_domain || '', has_ngrok_token: !!db.ngrok_token, activity: feed, engine: engine.status(), allowed_commands: db.allowed_commands, confirm: db.confirm, private_dirs: db.private_dirs || [], encrypted: !!globalThis.hubCrypto, approvals: [...approvals.values()].filter(a => a.state === 'wait'), public_url: db.public_url, categories: db.categories, agents: ags, mcp_port: PORT, workspace: WORKSPACE, data_dir: DATA_DIR, tunnel: { running: tunnel.running, error: tunnel.error },
     tasks: Object.values(db.tasks).sort((a, b) => b.updated - a.updated).slice(0, 200).map(t => ({ id: t.id, title: t.title, assignee: nm(t.assignee), by: nm(t.created_by), status: t.status, depends_on: t.depends_on, updated: t.updated })),
     messages: db.messages.slice(-120).reverse().map(m => ({ id: m.id, from: nm(m.from), to: nm(m.to), type: m.type, body: m.body.slice(0, 400), answered: m.answered, ts: m.ts }))
   });
@@ -559,6 +566,7 @@ dash.post('/api/agents', (q, r) => {
 });
 dash.post('/api/agents/:id/terminal', (q, r) => { const a = db.agents[q.params.id]; if (!a) return r.status(404).end(); a.capabilities = q.body?.on ? ['terminal'] : []; audit(label(a), 'دسترسی ترمینال', { body: q.body?.on ? 'روشن' : 'خاموش' }); save(); r.json({ ok: true }); });
 dash.post('/api/approve', (q, r) => { const a = approvals.get(q.body?.id); if (a) { a.state = q.body.yes ? 'yes' : 'no'; audit('من', q.body.yes ? 'اجازه داد' : 'رد کرد', { command: a.command }); } r.json({ ok: !!a }); });
+dash.post('/api/private', (q, r) => { db.private_dirs = String(q.body?.text || '').split('\n').map(s => s.trim().replace(/^"|"$/g, '')).filter(s => path.isAbsolute(s) && path.resolve(s) !== path.parse(path.resolve(s)).root); save(); r.json({ ok: true, count: db.private_dirs.length }); });
 dash.post('/api/confirm', (q, r) => { db.confirm = !!q.body?.on; save(); r.json({ ok: true }); });
 dash.post('/api/agents/:id/rotate', (q, r) => { const a = db.agents[q.params.id]; if (!a) return r.status(404).end(); a.token = rnd(); audit('من', 'عوض کردن کد دسترسی', { body: label(a) }); save(); r.json({ ok: true }); });
 dash.delete('/api/agents/:id', (q, r) => { if (q.params.id === 'boss') return r.status(400).end(); delete db.agents[q.params.id]; save(); r.json({ ok: true }); });

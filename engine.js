@@ -1,4 +1,5 @@
 // Free agent engine: plain code waits (zero tokens while idle) and calls a free model only when there is work.
+import { toDisk, fromDisk } from './vault.js';
 import fs from 'fs';
 import path from 'path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -41,12 +42,13 @@ export function startEngine({ db, save, buildServer, step, audit, pushMsg, dataD
   const playbooks = () => { try { return '\nTeam playbooks from the owner:\n' + fs.readFileSync(path.join(workspace, '..', path.basename(workspace) + '-playbooks.md'), 'utf8').slice(0, 6000); } catch { return ''; } };
   const file = path.join(dataDir, 'providers.json');
   let cfg;
-  try { cfg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { cfg = {}; }
+  try { cfg = fromDisk(fs.readFileSync(file, 'utf8')); } catch { cfg = {}; }
   cfg.providers = DEFAULT_PROVIDERS.map(d => ({ ...d, key: '', ...(cfg.providers || []).find(p => p.id === d.id) }));
   cfg.wait_hours ||= 3;
   cfg.proxy ||= '';
   let proxyReady = useProxy(cfg.proxy);
-  const persist = () => fs.writeFileSync(file, JSON.stringify(cfg), { mode: 0o600 });
+  const persist = () => fs.writeFileSync(file, toDisk(cfg), { mode: 0o600 });
+  if (globalThis.hubCrypto && fs.existsSync(file)) persist();   // encrypt keys saved by an older version
   db.cooldowns ||= {};
   const state = { busy: null, errors: {} };
   const lastError = () => Object.values(state.errors).join(' | ');
